@@ -1999,11 +1999,34 @@ func (be *BinaryOpExpr) appendStringNoKeepMetricNames(dst []byte) []byte {
 	dst = be.appendModifiers(dst)
 	dst = append(dst, ' ')
 	if be.needRightParens() {
-		dst = appendArgInParens(dst, be.Right)
-	} else {
-		dst = be.Right.AppendString(dst)
+		return appendArgInParens(dst, be.Right)
+	}
+
+	rightStart := len(dst)
+	dst = be.Right.AppendString(dst)
+	if isStringConcat(dst[:rightStart], dst[rightStart:]) {
+		// `"s" + +ident` must not be printed as `"s" + ident`, since the latter is parsed as string concatenation.
+		dst = appendArgInParens(dst[:rightStart], be.Right)
 	}
 	return dst
+}
+
+// isStringConcat returns true if `left right` would be parsed as StringExpr concatenation.
+func isStringConcat(left, right []byte) bool {
+	// Modifiers such as `on()` between `+` and right prevent concatenation.
+	const plus = ` + `
+	n := len(left) - len(plus)
+	if n < 1 || string(left[n:]) != plus || !isStringPrefix(string(left[n-1])) {
+		return false
+	}
+	s := string(right)
+	if !isIdentPrefix(s) {
+		return false
+	}
+
+	// `"s" + m(` and `"s" + m{` aren't concatenated.
+	s = s[len(scanIdent(s)):]
+	return s == "" || (s[0] != '(' && s[0] != '{')
 }
 
 func (be *BinaryOpExpr) needLeftParens() bool {
